@@ -1,16 +1,11 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { GUI } from "lil-gui";
 
-// 1. SCENE — the container that holds everything (objects, lights, cameras)
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x87ceeb); // sky blue, so the castle reads clearly
+scene.background = new THREE.Color(0x87ceeb);
+scene.fog = new THREE.Fog(0x87ceeb, 8, 25);
 
-// Fog fades distant objects into the background color — hides the ground plane's
-// edge and the horizon "pop-in," and adds atmospheric depth for free
-scene.fog = new THREE.Fog(0x87ceeb, 8, 30); // (color, near, far) — same color as background
-scene.fog = new THREE.Fog(0x87ceeb, 8, 25); // same color as the sky so distant objects fade INTO it, not against a hard edge
-
-// 2. CAMERA — our viewpoint into the scene
 const camera = new THREE.PerspectiveCamera(
   60,
   window.innerWidth / window.innerHeight,
@@ -20,142 +15,384 @@ const camera = new THREE.PerspectiveCamera(
 camera.position.set(4, 3, 6);
 camera.lookAt(0, 1, 0);
 
-// 3. RENDERER
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(window.devicePixelRatio);
 document.body.appendChild(renderer.domElement);
 
-// 4. CONTROLS
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
-controls.target.set(0, 1, 0); // orbit around the castle's mid-height, not the ground
+controls.target.set(0, 1, 0);
 
-// -----------------------------------------------------------------------
-// 5. THE CASTLE — built as a hierarchy of groups so pieces move together
-// -----------------------------------------------------------------------
-
-// Simple color palette — deliberately mismatched, patchwork feel
 const stoneMat = new THREE.MeshStandardMaterial({ color: 0x8a7f6b });
 const stoneDarkMat = new THREE.MeshStandardMaterial({ color: 0x5f5548 });
 const brickMat = new THREE.MeshStandardMaterial({ color: 0x9c5b45 });
 const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b4a35 });
 const roofMat = new THREE.MeshStandardMaterial({ color: 0x6b3e2e });
 const roofDarkMat = new THREE.MeshStandardMaterial({ color: 0x3d2418 });
-const metalMat = new THREE.MeshStandardMaterial({ color: 0x3a3a3a, metalness: 0.6, roughness: 0.4 });
-const rustMat = new THREE.MeshStandardMaterial({ color: 0x7a4a2e, metalness: 0.4, roughness: 0.6 });
+const metalMat = new THREE.MeshStandardMaterial({
+  color: 0x3a3a3a,
+  metalness: 0.6,
+  roughness: 0.4,
+});
+const rustMat = new THREE.MeshStandardMaterial({
+  color: 0x7a4a2e,
+  metalness: 0.4,
+  roughness: 0.6,
+});
+const trimWoodMat = new THREE.MeshStandardMaterial({
+  color: 0x3e2b21,
+  roughness: 0.85,
+});
+const mortarMat = new THREE.MeshStandardMaterial({
+  color: 0x55483b,
+  roughness: 1,
+});
 
-// The top-level group — moving/rotating THIS moves the whole castle at once
+const settings = {
+  walking: true,
+  walkSpeed: 2.4,
+  stepHeight: 0.22,
+  kneeBend: 0.32,
+  travelSpeed: 0.55,
+  fogNear: 8,
+  fogFar: 25,
+};
+
+const gui = new GUI();
+
+const walkFolder = gui.addFolder("Walk Cycle");
+walkFolder.add(settings, "walkSpeed", 0, 8, 0.1);
+walkFolder.add(settings, "stepHeight", 0, 1, 0.01);
+walkFolder.add(settings, "kneeBend", 0, 1.5, 0.01);
+walkFolder.add(settings, "travelSpeed", 0, 2, 0.01);
+walkFolder.add(settings, "walking");
+walkFolder.add(
+  {
+    reset() {
+      castle.position.set(0, 0, 0);
+    },
+  },
+  "reset",
+);
+walkFolder.open();
+
+const fogFolder = gui.addFolder("Fog");
+fogFolder.add(settings, "fogNear", 0, 20, 0.1);
+fogFolder.add(settings, "fogFar", 10, 60, 0.1);
+
 const castle = new THREE.Group();
 scene.add(castle);
 
-// --- Body: the castle is intentionally lumpy/asymmetric, like the film ---
 const body = new THREE.Group();
 castle.add(body);
+
+const windows = [];
 
 const mainBlock = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1, 1.2), stoneMat);
 mainBlock.position.set(0, 1.2, 0);
 body.add(mainBlock);
 
-const sideBlock = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.7, 0.9), brickMat);
+const sideBlock = new THREE.Mesh(
+  new THREE.BoxGeometry(0.9, 0.7, 0.9),
+  brickMat,
+);
 sideBlock.position.set(0.9, 1.0, -0.2);
 body.add(sideBlock);
 
-const upperBlock = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.6, 0.8), woodMat);
+const upperBlock = new THREE.Mesh(
+  new THREE.BoxGeometry(0.8, 0.6, 0.8),
+  woodMat,
+);
 upperBlock.position.set(-0.3, 1.9, 0.1);
 body.add(upperBlock);
 
-// A slanted, out-of-place lean-to block — reinforces the "cobbled together" look
-const leanBlock = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.8, 0.5), stoneDarkMat);
+function addFacadeBeam(x, y, z, width, height, depth, material) {
+  const beam = new THREE.Mesh(
+    new THREE.BoxGeometry(width, height, depth),
+    material,
+  );
+  beam.position.set(x, y, z);
+  body.add(beam);
+  return beam;
+}
+
+[-0.72, 0.72].forEach((x) => {
+  addFacadeBeam(x, 1.2, 0.625, 0.07, 0.94, 0.055, trimWoodMat);
+});
+[0.76, 1.64].forEach((y) => {
+  addFacadeBeam(0, y, 0.625, 1.48, 0.07, 0.055, trimWoodMat);
+});
+
+const rivetGeometry = new THREE.SphereGeometry(0.035, 8, 6);
+[-0.72, 0.72].forEach((x) => {
+  [0.76, 1.64].forEach((y) => {
+    const rivet = new THREE.Mesh(rivetGeometry, metalMat);
+    rivet.position.set(x, y, 0.662);
+    body.add(rivet);
+  });
+});
+
+[0.84, 1.16].forEach((y) => {
+  addFacadeBeam(0.68, y, 0.257, 0.38, 0.025, 0.018, mortarMat);
+  addFacadeBeam(1.19, y, 0.257, 0.28, 0.025, 0.018, mortarMat);
+});
+
+[-0.65, 0.05].forEach((x) => {
+  addFacadeBeam(x, 1.9, 0.515, 0.055, 0.54, 0.045, trimWoodMat);
+});
+[1.65, 2.15].forEach((y) => {
+  addFacadeBeam(-0.3, y, 0.515, 0.72, 0.055, 0.045, trimWoodMat);
+});
+
+const leanBlock = new THREE.Mesh(
+  new THREE.BoxGeometry(0.6, 0.8, 0.5),
+  stoneDarkMat,
+);
 leanBlock.position.set(1.1, 0.55, 0.5);
 leanBlock.rotation.z = 0.12;
 body.add(leanBlock);
 
-// A round tower, off to one side — classic fantasy-castle silhouette piece
-const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.4, 1.3, 12), stoneDarkMat);
+const tower = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.35, 0.4, 1.3, 12),
+  stoneDarkMat,
+);
 tower.position.set(-1, 1.4, -0.3);
 body.add(tower);
 
-const towerRoof = new THREE.Mesh(new THREE.ConeGeometry(0.5, 0.6, 12), roofDarkMat);
+const towerRoof = new THREE.Mesh(
+  new THREE.ConeGeometry(0.5, 0.6, 12),
+  roofDarkMat,
+);
 towerRoof.position.set(-1, 2.35, -0.3);
 body.add(towerRoof);
 
-// Second, smaller roof on the main block — mismatched rooflines sell the patchwork look
 const mainRoof = new THREE.Mesh(new THREE.ConeGeometry(0.65, 0.5, 4), roofMat);
 mainRoof.position.set(0, 1.95, 0);
-mainRoof.rotation.y = Math.PI / 4; // 45° so a square cone reads as a pyramid roof
+mainRoof.rotation.y = Math.PI / 4;
 body.add(mainRoof);
 
-// Bolted-on pipes — small cylinders jutting out at odd angles, riveted-metal feel
 function addPipe(x, y, z, rotX, rotZ, length = 0.4) {
-  const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, length, 8), metalMat);
+  const pipe = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.05, 0.05, length, 8),
+    metalMat,
+  );
   pipe.position.set(x, y, z);
   pipe.rotation.x = rotX;
   pipe.rotation.z = rotZ;
   body.add(pipe);
 }
+
 addPipe(0.85, 0.75, -0.65, Math.PI / 2.2, 0);
 addPipe(-0.7, 1.05, 0.55, 0, Math.PI / 2.5, 0.3);
 addPipe(0.3, 1.75, -0.45, Math.PI / 3, 0.2, 0.35);
 
-// Chimney — thin cylinder poking out the top
-const chimney = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.5, 8), rustMat);
+const chimney = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.08, 0.1, 0.5, 8),
+  rustMat,
+);
 chimney.position.set(0.4, 2.5, 0.3);
 body.add(chimney);
 
-// A second, shorter chimney — asymmetry again
-const chimney2 = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.3, 8), metalMat);
+const chimney2 = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.06, 0.08, 0.3, 8),
+  metalMat,
+);
 chimney2.position.set(-1, 2.35, -0.55);
 body.add(chimney2);
 
-// --- Glowing windows: small emissive planes stuck to the walls ---
-// emissive = the material "glows" with its own color regardless of scene lighting,
-// which is what sells the "lit from inside at night" look
-// Each window gets its OWN material instance (not shared) so they can flicker independently
-const windows = [];
+function createRoofGeometry(width, height, depth) {
+  const shape = new THREE.Shape();
+  shape.moveTo(-width / 2, 0);
+  shape.lineTo(width / 2, 0);
+  shape.lineTo(0, height);
+  shape.closePath();
 
-function addWindow(x, y, z, rotY = 0) {
-  const mat = new THREE.MeshStandardMaterial({
+  const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
+  geo.translate(0, 0, -depth / 2);
+  return geo;
+}
+
+function createWindowMaterial() {
+  return new THREE.MeshStandardMaterial({
     color: 0xffe89a,
     emissive: 0xffaa33,
     emissiveIntensity: 1.2,
   });
-  const win = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.24), mat);
-  win.position.set(x, y, z);
-  win.rotation.y = rotY;
-  body.add(win);
+}
 
-  // store the material plus a random phase/speed so each window flickers differently
+function registerWindow(material) {
   windows.push({
-    material: mat,
+    material,
     phase: Math.random() * Math.PI * 2,
     speed: 4 + Math.random() * 3,
   });
 }
 
-// Placed just outside each wall face so they don't z-fight with the stone
-addWindow(0, 1.3, 0.61, 0);           // front face of mainBlock
-addWindow(0.35, 1.3, 0.61, 0);
-addWindow(0.9, 1.0, 0.251, 0);        // front face of sideBlock
-addWindow(-1, 1.5, 0.021, 0);         // tower, facing forward
-addWindow(-0.3, 1.9, 0.41, 0);        // upperBlock front face
+function createCottage(w, h, d, wallMat, roofMaterial) {
+  const cottage = new THREE.Group();
 
-// --- Legs: each leg is a hip pivot -> thigh -> knee pivot -> shin ---
-// Building it this way means rotating the PIVOT groups bends the leg,
-// without you having to manually reposition the meshes every frame.
+  const walls = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+  cottage.add(walls);
+
+  const roof = new THREE.Mesh(
+    createRoofGeometry(w * 1.2, h * 0.6, d * 1.15),
+    roofMaterial,
+  );
+  roof.position.y = h / 2;
+  cottage.add(roof);
+
+  const winMat = createWindowMaterial();
+  const win = new THREE.Mesh(
+    new THREE.PlaneGeometry(w * 0.2, h * 0.32),
+    winMat,
+  );
+  win.position.set(w * 0.2, 0, d / 2 + 0.01);
+  cottage.add(win);
+  registerWindow(winMat);
+
+  return cottage;
+}
+
+const cottageA = createCottage(1.6, 0.9, 1.2, stoneMat, roofMat);
+cottageA.position.set(0, 1.15, 0);
+cottageA.rotation.z = 0.04;
+body.add(cottageA);
+
+const cottageB = createCottage(1.2, 0.8, 1.0, brickMat, roofDarkMat);
+cottageB.position.set(0.2, 1.95, 0.05);
+cottageB.rotation.set(0, 0.25, -0.07);
+body.add(cottageB);
+
+const cottageC = createCottage(0.9, 0.7, 0.8, woodMat, roofMat);
+cottageC.position.set(-0.15, 2.65, -0.05);
+cottageC.rotation.set(0, -0.2, 0.08);
+body.add(cottageC);
+
+const DOME_R = 1.0;
+
+const dome = new THREE.Group();
+dome.position.set(0.2, 2.3, 0.05);
+dome.rotation.z = -0.03;
+body.add(dome);
+
+const domeMat = new THREE.MeshStandardMaterial({
+  color: 0x2e2e33,
+  metalness: 0.7,
+  roughness: 0.45,
+  side: THREE.DoubleSide,
+});
+
+const shell = new THREE.Mesh(
+  new THREE.SphereGeometry(DOME_R, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2),
+  domeMat,
+);
+dome.add(shell);
+
+const rivetGeo = new THREE.SphereGeometry(0.035, 6, 6);
+const rivetMat = new THREE.MeshStandardMaterial({
+  color: 0x8a8a8f,
+  metalness: 0.8,
+  roughness: 0.3,
+});
+
+function addRivetRing(elevationDeg, count, skipFront = false) {
+  const e = THREE.MathUtils.degToRad(elevationDeg);
+  const ringRadius = DOME_R * Math.cos(e) * 1.01;
+  const y = DOME_R * Math.sin(e);
+
+  for (let i = 0; i < count; i++) {
+    const a = (i / count) * Math.PI * 2;
+    if (skipFront && Math.abs(a - Math.PI / 2) < 0.5) continue;
+
+    const rivet = new THREE.Mesh(rivetGeo, rivetMat);
+    rivet.position.set(Math.cos(a) * ringRadius, y, Math.sin(a) * ringRadius);
+    dome.add(rivet);
+  }
+}
+
+addRivetRing(3, 28);
+addRivetRing(35, 24, true);
+addRivetRing(65, 14);
+
+const eyeMat = new THREE.MeshStandardMaterial({
+  color: 0xffd27a,
+  emissive: 0xff9a1f,
+  emissiveIntensity: 1.4,
+});
+const pupilMat = new THREE.MeshBasicMaterial({ color: 0x1a0f05 });
+
+const eyes = [];
+
+function createEye(size, azimuthDeg, elevationDeg, blinkOffset) {
+  const az = THREE.MathUtils.degToRad(azimuthDeg);
+  const el = THREE.MathUtils.degToRad(elevationDeg);
+
+  const eye = new THREE.Group();
+  eye.position.set(
+    DOME_R * Math.cos(el) * Math.cos(az),
+    DOME_R * Math.sin(el),
+    DOME_R * Math.cos(el) * Math.sin(az),
+  );
+
+  const outward = eye.position.clone().normalize();
+  eye.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), outward);
+  eye.scale.setScalar(size);
+
+  eye.add(new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.06, 8, 24), metalMat));
+
+  const eyeball = new THREE.Group();
+  eye.add(eyeball);
+
+  const lens = new THREE.Mesh(new THREE.SphereGeometry(0.29, 20, 16), eyeMat);
+  lens.position.z = -0.08;
+  eyeball.add(lens);
+
+  const pupil = new THREE.Mesh(new THREE.CircleGeometry(0.1, 16), pupilMat);
+  pupil.position.z = 0.215;
+  eyeball.add(pupil);
+
+  dome.add(eye);
+  eyes.push({ eyeball, blinkOffset });
+}
+
+createEye(0.55, 70, 38, 0);
+createEye(0.55, 110, 38, 0.06);
+
+function addWindow(x, y, z, rotY = 0) {
+  const mat = createWindowMaterial();
+  const win = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.24), mat);
+  win.position.set(x, y, z);
+  win.rotation.y = rotY;
+  body.add(win);
+  registerWindow(mat);
+}
+
+addWindow(0, 1.3, 0.61);
+addWindow(0.35, 1.3, 0.61);
+addWindow(0.9, 1.0, 0.251);
+addWindow(-1, 1.5, 0.021);
+addWindow(-0.3, 1.9, 0.41);
+
 function createLeg(x, z) {
   const hipPivot = new THREE.Group();
-  hipPivot.position.set(x, 0.6, z); // where the leg attaches to the body
+  hipPivot.position.set(x, 0.6, z);
 
-  const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.6, 8), metalMat);
-  thigh.position.y = -0.3; // offset down so it hangs BELOW the pivot point
+  const thigh = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.1, 0.12, 0.6, 8),
+    metalMat,
+  );
+  thigh.position.y = -0.3;
   hipPivot.add(thigh);
 
   const kneePivot = new THREE.Group();
-  kneePivot.position.y = -0.6; // sits at the bottom of the thigh
+  kneePivot.position.y = -0.6;
   hipPivot.add(kneePivot);
 
-  const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.6, 8), metalMat);
+  const shin = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.08, 0.1, 0.6, 8),
+    metalMat,
+  );
   shin.position.y = -0.3;
   kneePivot.add(shin);
 
@@ -166,179 +403,158 @@ function createLeg(x, z) {
   return { hipPivot, kneePivot };
 }
 
-// Four legs at the corners underneath the body
 const legFrontLeft = createLeg(0.6, 0.5);
 const legFrontRight = createLeg(0.6, -0.5);
 const legBackLeft = createLeg(-0.6, 0.5);
 const legBackRight = createLeg(-0.6, -0.5);
 
-const legs = [legFrontLeft, legFrontRight, legBackLeft, legBackRight];
-legs.forEach((leg) => castle.add(leg.hipPivot));
+[legFrontLeft, legFrontRight, legBackLeft, legBackRight].forEach((leg) => {
+  castle.add(leg.hipPivot);
+});
 
-// --- Chimney smoke: a particle system ---
-// THREE.Points renders many tiny sprites cheaply — way faster than
-// making hundreds of individual meshes for something like smoke/rain/snow.
-const smokeCount = 60;
-const smokeGeometry = new THREE.BufferGeometry();
-const smokePositions = new Float32Array(smokeCount * 3); // x,y,z per particle
-const smokeSpeeds = new Float32Array(smokeCount); // how fast each particle rises
+const smokes = [];
 
-for (let i = 0; i < smokeCount; i++) {
-  // start each particle at a random point roughly at the chimney's mouth
-  smokePositions[i * 3 + 0] = 0.4 + (Math.random() - 0.5) * 0.15; // x jitter
-  smokePositions[i * 3 + 1] = 2.7 + Math.random() * 1.5;          // y staggered heights
-  smokePositions[i * 3 + 2] = 0.3 + (Math.random() - 0.5) * 0.15; // z jitter
-  smokeSpeeds[i] = 0.15 + Math.random() * 0.15;
+function createSmoke({
+  count,
+  x,
+  z,
+  baseY,
+  heightSpread,
+  maxY,
+  xzSpread,
+  speedMin,
+  speedRange,
+  size,
+  color,
+  opacity,
+}) {
+  const geometry = new THREE.BufferGeometry();
+  const positions = new Float32Array(count * 3);
+  const speeds = new Float32Array(count);
+
+  for (let i = 0; i < count; i++) {
+    positions[i * 3] = x + (Math.random() - 0.5) * xzSpread;
+    positions[i * 3 + 1] = baseY + Math.random() * heightSpread;
+    positions[i * 3 + 2] = z + (Math.random() - 0.5) * xzSpread;
+    speeds[i] = speedMin + Math.random() * speedRange;
+  }
+
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+
+  const material = new THREE.PointsMaterial({
+    color,
+    size,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+  });
+
+  body.add(new THREE.Points(geometry, material));
+  smokes.push({ geometry, speeds, count, baseY, maxY });
 }
 
-smokeGeometry.setAttribute("position", new THREE.BufferAttribute(smokePositions, 3));
-
-const smokeMaterial = new THREE.PointsMaterial({
-  color: 0xcccccc,
+createSmoke({
+  count: 60,
+  x: 0.4,
+  z: 0.3,
+  baseY: 2.7,
+  heightSpread: 1.5,
+  maxY: 4.2,
+  xzSpread: 0.15,
+  speedMin: 0.15,
+  speedRange: 0.15,
   size: 0.18,
-  transparent: true,
+  color: 0xcccccc,
   opacity: 0.5,
-  depthWrite: false, // prevents smoke particles from weirdly occluding each other
 });
 
-const smoke = new THREE.Points(smokeGeometry, smokeMaterial);
-body.add(smoke); // parented to body so it moves/bobs with the castle
-
-// --- Second, smaller smoke plume for chimney2 ---
-const smoke2Count = 30;
-const smoke2Geometry = new THREE.BufferGeometry();
-const smoke2Positions = new Float32Array(smoke2Count * 3);
-const smoke2Speeds = new Float32Array(smoke2Count);
-
-for (let i = 0; i < smoke2Count; i++) {
-  smoke2Positions[i * 3 + 0] = -1 + (Math.random() - 0.5) * 0.12;    // near chimney2's x
-  smoke2Positions[i * 3 + 1] = 2.55 + Math.random() * 1.2;          // staggered heights
-  smoke2Positions[i * 3 + 2] = -0.55 + (Math.random() - 0.5) * 0.12; // near chimney2's z
-  smoke2Speeds[i] = 0.12 + Math.random() * 0.12;
-}
-
-smoke2Geometry.setAttribute("position", new THREE.BufferAttribute(smoke2Positions, 3));
-
-const smoke2Material = new THREE.PointsMaterial({
+createSmoke({
+  count: 30,
+  x: -1,
+  z: -0.55,
+  baseY: 2.55,
+  heightSpread: 1.2,
+  maxY: 3.9,
+  xzSpread: 0.12,
+  speedMin: 0.12,
+  speedRange: 0.12,
+  size: 0.14,
   color: 0xdddddd,
-  size: 0.14, // slightly smaller puffs than the main chimney's smoke
-  transparent: true,
   opacity: 0.4,
-  depthWrite: false,
 });
 
-const smoke2 = new THREE.Points(smoke2Geometry, smoke2Material);
-body.add(smoke2);
-
-// --- Ground plane ---
-const groundGeometry = new THREE.PlaneGeometry(300, 300);
-const groundMaterial = new THREE.MeshStandardMaterial({ color: 0x4a6b3a });
-const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(300, 300),
+  new THREE.MeshStandardMaterial({ color: 0x4a6b3a }),
+);
 ground.rotation.x = -Math.PI / 2;
 ground.position.y = -0.6;
 scene.add(ground);
 
-// 6. LIGHTS
-const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
-scene.add(ambientLight);
+scene.add(new THREE.AmbientLight(0xffffff, 0.5));
 
 const directionalLight = new THREE.DirectionalLight(0xffffff, 1.3);
 directionalLight.position.set(4, 6, 3);
 scene.add(directionalLight);
 
-// 7. RESIZE HANDLING
 window.addEventListener("resize", () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-// -----------------------------------------------------------------------
-// 8. ANIMATION LOOP — walk cycle + gentle body sway
-// -----------------------------------------------------------------------
 const clock = new THREE.Clock();
+const WRAP_DISTANCE = 24;
+let walkPhase = 0;
 
 function animate() {
   requestAnimationFrame(animate);
 
-  const delta = clock.getDelta(); // seconds since last frame
-  const t = clock.elapsedTime; // total seconds since start (already updated by getDelta above)
-  const walkSpeed = 3;
-  const stepHeight = 0.35; // how far each leg swings
-  const kneeBend = 0.5;
+  const delta = clock.getDelta();
+  walkPhase += delta * settings.walkSpeed * (settings.travelSpeed / 0.55);
+  const t = walkPhase;
 
-  // Diagonal gait: front-left + back-right swing together,
-  // front-right + back-left swing on the opposite phase (like a real walk cycle)
-  legFrontLeft.hipPivot.rotation.x = Math.sin(t * walkSpeed) * stepHeight;
-  legBackRight.hipPivot.rotation.x = Math.sin(t * walkSpeed) * stepHeight;
-  legFrontRight.hipPivot.rotation.x = Math.sin(t * walkSpeed + Math.PI) * stepHeight;
-  legBackLeft.hipPivot.rotation.x = Math.sin(t * walkSpeed + Math.PI) * stepHeight;
+  scene.fog.near = settings.fogNear;
+  scene.fog.far = Math.max(settings.fogNear + 0.1, settings.fogFar);
 
-  // Knees bend MORE when the leg is mid-swing (sin term near its peak),
-  // and stay straighter when the foot is planted on the ground
-  legFrontLeft.kneePivot.rotation.x = Math.max(0, Math.sin(t * walkSpeed)) * kneeBend;
-  legBackRight.kneePivot.rotation.x = Math.max(0, Math.sin(t * walkSpeed)) * kneeBend;
-  legFrontRight.kneePivot.rotation.x = Math.max(0, Math.sin(t * walkSpeed + Math.PI)) * kneeBend;
-  legBackLeft.kneePivot.rotation.x = Math.max(0, Math.sin(t * walkSpeed + Math.PI)) * kneeBend;
+  const swingA = Math.sin(t);
+  const swingB = Math.sin(t + Math.PI);
 
-  // A little bob + wobble on the whole body — the castle never walks smoothly
-  body.position.y = Math.abs(Math.sin(t * walkSpeed * 2)) * 0.06;
-  castle.rotation.z = Math.sin(t * walkSpeed) * 0.02;
+  legFrontLeft.hipPivot.rotation.x = swingA * settings.stepHeight;
+  legBackRight.hipPivot.rotation.x = swingA * settings.stepHeight;
+  legFrontRight.hipPivot.rotation.x = swingB * settings.stepHeight;
+  legBackLeft.hipPivot.rotation.x = swingB * settings.stepHeight;
 
-  // Actual forward locomotion — move the WHOLE castle group along Z each frame.
-  // Speed is tied to walkSpeed so the legs' stepping rate visually matches
-  // how fast the castle is actually traveling (faster legs = faster travel).
-  const travelSpeed = 0.4;
-  castle.position.z -= travelSpeed * delta;
+  legFrontLeft.kneePivot.rotation.x = Math.max(0, swingA) * settings.kneeBend;
+  legBackRight.kneePivot.rotation.x = Math.max(0, swingA) * settings.kneeBend;
+  legFrontRight.kneePivot.rotation.x = Math.max(0, swingB) * settings.kneeBend;
+  legBackLeft.kneePivot.rotation.x = Math.max(0, swingB) * settings.kneeBend;
 
-  // Loop the castle back to the start once it's traveled far enough to be
-  // fully hidden by fog (scene.fog's "far" is 30, so -32 is safely invisible).
-  // Because the reset happens while the castle can't be seen, it reads as an
-  // endless walk instead of a visible "teleport" snap.
-  if (castle.position.z < -32) {
-    castle.position.z = 0;
+  body.position.y = Math.abs(Math.sin(t * 2)) * 0.04;
+  castle.rotation.z = Math.sin(t) * 0.008;
+  if (settings.walking) {
+    castle.position.z += settings.travelSpeed * delta;
   }
 
-  // Wrap around: once the castle walks far enough to be fully hidden by fog,
-  // snap it back to the starting side. Because fog hides the far distance,
-  // the "teleport" happens completely out of view — looks like a seamless loop.
-  const wrapDistance = 24; // must be within/near the fog's far range so the jump is hidden
-  if (castle.position.z < -wrapDistance) {
-    castle.position.z = wrapDistance;
-  }
+  controls.target.set(
+    castle.position.x,
+    castle.position.y + 1,
+    castle.position.z,
+  );
 
-  // Keep the camera's orbit target glued to the castle instead of a fixed point,
-  // so OrbitControls keeps following it as it walks away
-  controls.target.set(castle.position.x, castle.position.y + 1, castle.position.z);
-
-  // Rise the smoke particles each frame, recycling ones that drift too high
-  const smokePos = smokeGeometry.attributes.position;
-  for (let i = 0; i < smokeCount; i++) {
-    let y = smokePos.getY(i);
-    y += smokeSpeeds[i] * 0.02;
-    if (y > 4.2) {
-      y = 2.7; // reset back down to the chimney mouth
+  smokes.forEach(({ geometry, speeds, count, baseY, maxY }) => {
+    const pos = geometry.attributes.position;
+    for (let i = 0; i < count; i++) {
+      let y = pos.getY(i) + speeds[i] * delta;
+      if (y > maxY) y = baseY;
+      pos.setY(i, y);
     }
-    smokePos.setY(i, y);
-  }
-  smokePos.needsUpdate = true; // same rule as before: tell Three.js to re-upload this buffer
+    pos.needsUpdate = true;
+  });
 
-  const smoke2Pos = smoke2Geometry.attributes.position;
-  for (let i = 0; i < smoke2Count; i++) {
-    let y = smoke2Pos.getY(i);
-    y += smoke2Speeds[i] * 0.02;
-    if (y > 3.9) {
-      y = 2.55; // reset back down to chimney2's mouth
-    }
-    smoke2Pos.setY(i, y);
-  }
-  smoke2Pos.needsUpdate = true;
-
-  // Flicker each window's glow independently — combines a fast base flicker
-  // with each window's own random phase/speed so they don't all pulse in sync
   windows.forEach((w) => {
-    const flicker = 0.9 + Math.sin(t * w.speed + w.phase) * 0.3 + Math.random() * 0.1;
-    w.material.emissiveIntensity = flicker;
+    w.material.emissiveIntensity =
+      0.9 + Math.sin(t * w.speed + w.phase) * 0.3 + Math.random() * 0.1;
   });
 
   controls.update();
